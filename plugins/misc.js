@@ -2413,6 +2413,7 @@ molmil.duplicateBU = function(assembly_id, options, struct, soup) {
           if (options.mergeAll) newStruc.temp_chains.push(newChain = new molmil.chainObject(oldChain.name, newStruc));
           else newStruc.chains.push(newChain = new molmil.chainObject(oldChain.name, newStruc));
           newChain.modelsXYZ[0] = oldChain.modelsXYZ[0].slice();
+          newChain.labelName = oldChain.labelName;
           
           for (m=0; m<oldChain.molecules.length; m++) {
             oldResidue = oldChain.molecules[m];
@@ -2430,6 +2431,7 @@ molmil.duplicateBU = function(assembly_id, options, struct, soup) {
               newAtom.displayMode = oldAtom.displayMode;
               newAtom.rgba = oldAtom.rgba.slice();
               newAtom.radius = oldAtom.radius;
+              newAtom.occupancy = oldAtom.occupancy;
             
               xyzin[0] = newChain.modelsXYZ[0][newAtom.xyz];
               xyzin[1] = newChain.modelsXYZ[0][newAtom.xyz+1];
@@ -2703,16 +2705,15 @@ molmil.calcHbonds = function(group1, group2, settings, soup) { // find H-bonds b
 molmil.geometry.generator = function(objects, soup, name, programOptions) {
   programOptions = programOptions || {};
   var detail_lv = molmil.configBox.QLV_SETTINGS[soup.renderer.QLV].SPHERE_TESS_LV;
-  var CB_NOI = molmil.configBox.QLV_SETTINGS[soup.renderer.QLV].CB_NOI;
-  var CB_NOVPR = molmil.configBox.QLV_SETTINGS[soup.renderer.QLV].CB_NOVPR;
+  if (typeof molmil.configBox.strictDetailLV == "number" && detail_lv < molmil.configBox.strictDetailLV) detail_lv = molmil.configBox.strictDetailLV;
   
   var o, i, object, tmp1, tmp2;
   
   var sphere = molmil.geometry.getSphere(1, detail_lv);
   var cylinder = molmil.geometry.getCylinder(detail_lv);
-  var ringTemplate = [];
-  var theta = 0.0, rad = 2.0/CB_NOVPR, x, y, p, p_pre, dij;
-  for (p=0; p<CB_NOVPR; p++) {
+  var ringTemplate = [], nop = (detail_lv+1)*4;
+  var theta = 0.0, rad = 2.0/nop, x, y, p, p_pre, dij;
+  for (p=0; p<nop; p++) {
     x = Math.cos(theta*Math.PI);
     y = Math.sin(theta*Math.PI);
     ringTemplate.push([x, y, 0]);
@@ -2720,14 +2721,12 @@ molmil.geometry.generator = function(objects, soup, name, programOptions) {
   }
   
   var detail_lv_LQ = molmil.configBox.QLV_SETTINGS[0].SPHERE_TESS_LV;
-  var CB_NOI_LQ = molmil.configBox.QLV_SETTINGS[0].CB_NOI;
-  var CB_NOVPR_LQ = molmil.configBox.QLV_SETTINGS[0].CB_NOVPR;
   
   var sphereLQ = molmil.geometry.getSphere(1, detail_lv_LQ);
   var cylinderLQ = molmil.geometry.getCylinder(detail_lv_LQ);
-  var ringTemplateLQ = [];
-  var theta = 0.0, rad = 2.0/CB_NOVPR_LQ, x, y, p, p_pre, dij;
-  for (p=0; p<CB_NOVPR_LQ; p++) {
+  var ringTemplateLQ = [], nop = (detail_lv_LQ+1)*4;
+  var theta = 0.0, rad = 2.0/nop, x, y, p, p_pre, dij;
+  for (p=0; p<nop; p++) {
     x = Math.cos(theta*Math.PI);
     y = Math.sin(theta*Math.PI);
     ringTemplateLQ.push([x, y, 0]);
@@ -2764,9 +2763,14 @@ molmil.geometry.generator = function(objects, soup, name, programOptions) {
       nov += (tmpObj.vertices.length/3) * 2; // caps
       noi += tmpObj.indices.length * 2; // caps
 
-      tmpObj = object.lowQuality ? CB_NOVPR_LQ : CB_NOVPR;
+      tmpObj = object.lowQuality ? ringTemplateLQ.length : ringTemplate.length;
       nov += tmpObj * object.coords.length;
       noi += (object.coords.length-1)*tmpObj*2*3 + (tmpObj*3);
+    }
+    if (object.type == "circle") {
+      tmpObj = object.lowQuality ? ringTemplateLQ : ringTemplate;
+      nov += tmpObj.length + 1; // base vertices + apex
+      noi += tmpObj.length * 3; // triangles * 3 indices each
     }
   }
   
@@ -2775,7 +2779,7 @@ molmil.geometry.generator = function(objects, soup, name, programOptions) {
   var iBuffer = new Uint32Array(noi);
   
   var rotationMatrix = mat4.create();
-  var vertex = [0, 0, 0, 0], normal = [0, 0, 0, 0], VEC = [0, 0, 0], NORMAL = [0, 0, 0], BINORMAL = [0, 0, 0];
+  var vertex = [0, 0, 0, 0], normal = [0, 0, 0, 0], VEC = [0, 0, 0], NORMAL = [0, 0, 0], BINORMAL = [0, 0, 0], QUAT, cosTheta = 1, sinTheta = 1, tmp1, tmp2;
   var r = 4.0, r2 = 4.0, rgba, v=0, vP8=0, vP=0, p=0, iP = 0, v, dx, dy, dz, dij, angle;
   
   var cylNverts;
@@ -2789,16 +2793,40 @@ molmil.geometry.generator = function(objects, soup, name, programOptions) {
     dz = object.coords[1][2]-object.coords[0][2];
     dij = Math.sqrt((dx*dx) + (dy*dy) + (dz*dz));
     dx /= dij; dy /= dij; dz /= dij;
+    
+    NORMAL[0] = 0; NORMAL[1] = 0; NORMAL[2] = 1;
+    VEC[0] = object.coords[0][0]-object.coords[1][0];
+    VEC[1] = object.coords[0][1]-object.coords[1][1];
+    VEC[2] = object.coords[0][2]-object.coords[1][2];
+    vec3.normalize(VEC, VEC);
+    
+    QUAT = quat.create();
+    quat.rotationTo(QUAT, NORMAL, VEC);
+    mat4.fromQuat(rotationMatrix, QUAT);
+    
+    cosTheta = 1, sinTheta = 0;
+    if (r != r2) {
+      tmp1 = Math.abs(r-r2);
+      tmp2 = Math.hypot(dij, tmp1);
+      cosTheta = dij / tmp2;
+      sinTheta = tmp1 / tmp2;
+    }
+    
 
-    angle = Math.acos(-dz);
-    mat4.identity(rotationMatrix);
-    mat4.rotate(rotationMatrix, rotationMatrix, angle, [dy, -dx, 0.0]);
     for (v=0; v<tmpObj.indices.length; v++, iP++) iBuffer[iP] = tmpObj.indices[v]+p; // a2
 
     for (v=0; v<tmpObj.vertices.length; v+=3, vP8+=28) {
       if (v%2 == 0) vec3.transformMat4(vertex, [tmpObj.vertices[v]*r, tmpObj.vertices[v+1]*r, tmpObj.vertices[v+2]*dij*2], rotationMatrix);
       else vec3.transformMat4(vertex, [tmpObj.vertices[v]*r2, tmpObj.vertices[v+1]*r2, tmpObj.vertices[v+2]*dij*2], rotationMatrix);
-      vec3.transformMat4(normal, [tmpObj.normals[v], tmpObj.normals[v+1], tmpObj.normals[v+2]], rotationMatrix);
+      if (r == 0 && v%2 == 0) normal[0] = normal[1] = normal[2] = 0;
+      else if (r2 == 0 && v%2 != 0) normal[0] = normal[1] = normal[2] = 0;
+      else {
+        normal[0] = tmpObj.normals[v] * cosTheta;
+        normal[1] = tmpObj.normals[v+1] * cosTheta;
+        normal[2] = sinTheta;
+      }
+      vec3.transformMat4(normal, normal, rotationMatrix);
+      vec3.normalize(normal, normal);
 
       vBuffer[vP++] = vertex[0]+object.coords[1][0];
       vBuffer[vP++] = vertex[1]+object.coords[1][1];
@@ -2847,6 +2875,77 @@ molmil.geometry.generator = function(objects, soup, name, programOptions) {
   }
   // in the future also add support for billboarded spheres...
   
+  var genCircle = function() {
+    tmpObj = object.lowQuality ? ringTemplateLQ : ringTemplate;
+    
+    var dx = object.coords[1][0]-object.coords[0][0];
+    var dy = object.coords[1][1]-object.coords[0][1];
+    var dz = object.coords[1][2]-object.coords[0][2];
+    var dij = Math.sqrt(dx*dx + dy*dy + dz*dz);
+    dx /= dij; dy /= dij; dz /= dij;
+
+    mat4.identity(rotationMatrix);
+    mat4.rotate(rotationMatrix, rotationMatrix, Math.acos(-dz), [dy, -dx, 0.0]);
+
+    var baseCount = tmpObj.length; // Corrected: length is vertex count for ringTemplate
+    var apexIndex = p + baseCount;
+    
+    // Indices (Triangles)
+    for (i=0; i<baseCount; i++) {
+      iBuffer[iP++] = p + i;
+      iBuffer[iP++] = p + (i+1)%baseCount;
+      iBuffer[iP++] = apexIndex;
+    }
+
+    rgba = object.rgba;
+    
+    // Vertices (Base)
+    for (v=0; v<tmpObj.length; v++, vP8+=28) { 
+      var px = tmpObj[v][0] * object.radius;
+      var py = tmpObj[v][1] * object.radius;
+      vec3.transformMat4(vertex, [px, py, 0], rotationMatrix);
+      vertex[0] += object.coords[0][0];
+      vertex[1] += object.coords[0][1];
+      vertex[2] += object.coords[0][2];
+
+      vBuffer[vP++] = vertex[0];
+      vBuffer[vP++] = vertex[1];
+      vBuffer[vP++] = vertex[2];
+      
+      vBuffer[vP++] = -dx;
+      vBuffer[vP++] = -dy;
+      vBuffer[vP++] = -dz;
+
+      vBuffer8[vP8+24] = rgba[0];
+      vBuffer8[vP8+25] = rgba[1];
+      vBuffer8[vP8+26] = rgba[2];
+      vBuffer8[vP8+27] = rgba[3];
+      vP++;
+    }
+
+    var centerPos = object.coords[0];
+    vec3.transformMat4(vertex, [0, 0, 0], rotationMatrix); 
+    vertex[0] += centerPos[0];
+    vertex[1] += centerPos[1];
+    vertex[2] += centerPos[2];
+
+    vBuffer[vP++] = vertex[0];
+    vBuffer[vP++] = vertex[1];
+    vBuffer[vP++] = vertex[2];
+    
+    vBuffer[vP++] = dx;
+    vBuffer[vP++] = dy;
+    vBuffer[vP++] = dz;
+
+    vBuffer8[vP8+24] = rgba[0];
+    vBuffer8[vP8+25] = rgba[1];
+    vBuffer8[vP8+26] = rgba[2];
+    vBuffer8[vP8+27] = rgba[3];
+    vP++; vP8 += 28;
+
+    p += baseCount + 1;
+  };
+  
   var genCone = function() {
     // 1 out
     // ring out
@@ -2859,7 +2958,7 @@ molmil.geometry.generator = function(objects, soup, name, programOptions) {
     genSphere();
     
     tmpObj = object.lowQuality ? ringTemplateLQ : ringTemplate;
-    var CB_NOVPR__ = object.lowQuality ? CB_NOVPR_LQ : CB_NOVPR;
+    var CB_NOVPR__ = tmpObj.length;
 
     var delta_radius = 0;
     if (object.radius2) delta_radius = (object.radius2-object.radius)/(object.coords.length-1);
@@ -2971,6 +3070,7 @@ molmil.geometry.generator = function(objects, soup, name, programOptions) {
     else if (object.type == "cylinder") genCylinder();
     else if (object.type == "tube") genTube();
     else if (object.type == "cone") genCone();
+    else if (object.type == "circle") genCircle();
     else if (object.type == "dotted-cylinder") {
       tmpObj = object.lowQuality ? cylinderLQ : cylinder;
       cylNverts = tmpObj.vertices.length/3

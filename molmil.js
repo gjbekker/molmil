@@ -1275,7 +1275,7 @@ molmil.viewer.prototype.buildAminoChain = function(chain) {
         dz = xyzRef[xyz1+2]-xyzRef[xyz2+2]; dz *= dz;
         r = dx+dy+dz;
 
-        if (r <= 3.2) {
+        if (r <= m2 == m1+1 ? 9 : 4) {
           chain.molecules[m1].next = chain.molecules[m2]; 
           chain.molecules[m2].previous = chain.molecules[m1]; 
           chain.bonds.push([chain.molecules[m1].C, chain.molecules[m2].N, 1]); 
@@ -1918,9 +1918,11 @@ molmil.viewer.prototype.load_PDBx = function(mmjso, settings) { // this should b
         for (var i=0, c; i<struct_conn.id.length; i++) {
           if (struct_conn.conn_type_id && (struct_conn.conn_type_id[i] == "hydrog" || struct_conn.conn_type_id[i] == "metalc" )) continue;
           if ((struct_conn.ptnr1_symmetry && struct_conn.ptnr1_symmetry[i] != "1_555") || (struct_conn.ptnr2_symmetry && struct_conn.ptnr2_symmetry[i] != "1_555")) continue;
-          a1 = molmil.searchAtom(struc, struct_conn.ptnr1_label_asym_id[i], struct_conn.ptnr1_auth_seq_id[i], struct_conn.ptnr1_label_atom_id[i]);
+          if (struct_conn.ptnr1_auth_seq_id) a1 = molmil.searchAtom(struc, struct_conn.ptnr1_label_asym_id[i], struct_conn.ptnr1_auth_seq_id[i], struct_conn.ptnr1_label_atom_id[i]);
+          else a1 = molmil.searchAtom(struc, struct_conn.ptnr1_label_asym_id[i], struct_conn.ptnr1_label_seq_id[i], struct_conn.ptnr1_label_atom_id[i], true);
           if (! a1) continue;
-          a2 = molmil.searchAtom(struc, struct_conn.ptnr2_label_asym_id[i], struct_conn.ptnr2_auth_seq_id[i], struct_conn.ptnr2_label_atom_id[i]);
+          if (struct_conn.ptnr2_auth_seq_id) a2 = molmil.searchAtom(struc, struct_conn.ptnr2_label_asym_id[i], struct_conn.ptnr2_auth_seq_id[i], struct_conn.ptnr2_label_atom_id[i]);
+          else a2 = molmil.searchAtom(struc, struct_conn.ptnr2_label_asym_id[i], struct_conn.ptnr2_label_seq_id[i], struct_conn.ptnr2_label_atom_id[i]);
           if (! a2) continue;
           a1.chain.struct_conn.push([a1, a2, 1]); 
           if (a1.chain != a2.chain) a2.chain.struct_conn.push([a2, a1, 1]);
@@ -2006,7 +2008,7 @@ molmil.viewer.prototype.load_PDBx = function(mmjso, settings) { // this should b
     }
     
     var poly;
-    if (pdb.hasOwnProperty("entity_poly")) {
+    if (pdb.hasOwnProperty("entity_poly") && pdb.hasOwnProperty("struct_asym")) {
       poly = pdb.entity_poly.entity_id;
       for (var i=0; i<pdb.struct_asym.id.length; i++) {if (poly.indexOf(pdb.struct_asym.entity_id[i]) != -1) this.poly_asym_ids.push(pdb.struct_asym.id[i]);}
     }
@@ -8988,13 +8990,14 @@ molmil.selectionFocus = function(soup, t) {
   molmil.zoomTo([avgX, avgY, avgZ], soup.COR, [0.0, 0.0, soup.calcZ(geomRanges)], soup, t);
 };
 
-molmil.searchAtom = function(struc, chainID, resID, atomID) {
+molmil.searchAtom = function(struc, chainID, resID, atomID, resAuthID) {
   var c, m, a;
   for (c=0; c<struc.chains.length; c++) {
     if (struc.chains[c].name != chainID) continue
     if (! resID) return struc.chains[c];
     for (m=0; m<struc.chains[c].molecules.length; m++) {
-      if (struc.chains[c].molecules[m].RSID != resID) continue;
+      if (resAuthID) {if (struc.chains[c].molecules[m].id != resID) continue;}
+      else if (struc.chains[c].molecules[m].RSID != resID) continue;
       if (! atomID) return struc.chains[c].molecules[m];
       for (a=0; a<struc.chains[c].molecules[m].atoms.length; a++) {
         if (struc.chains[c].molecules[m].atoms[a].atomName != atomID) continue;
@@ -9276,7 +9279,7 @@ molmil.splitModelsToStructures = function(entry) { // splits multiple models int
 }
 
 molmil.showNearbyResidues = function(obj, r, soup, drawMode) {
-  drawMode = drawMode || displayMode_Stick;
+  drawMode = drawMode || molmil.displayMode_Stick;
   var atomList = molmil.fetchNearbyAtoms(obj, r, null, soup);
   var processed = [], res;
   for (var i=0; i<atomList.length; i++) {
@@ -10058,7 +10061,7 @@ molmil.align = function(A, B, options) {
   
   molmil.alignInfo[ID] = data;
   
-  if (! options.skipOrient) molmil.orient(Aarr, A.entry.soup);
+  if (! options.skipOrient && !molmil.configBox.skipOrientOnAlign) molmil.orient(Aarr, A.entry.soup);
   A.entry.soup.renderer.rebuildRequired = true;
   molmil.geometry.reInitChains = true;
   return data;
