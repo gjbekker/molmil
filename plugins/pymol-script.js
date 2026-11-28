@@ -19,6 +19,7 @@ molmil.commandLine.prototype.bindPymolInterface = function() {
     "fetch-cc": molmil.commandLines.pyMol.fetchCCCommand,
     "fetch-chain": molmil.commandLines.pyMol.fetchChainCommand,
     efsite: molmil.commandLines.pyMol.efsiteCommand,
+    dynamicsdb: molmil.commandLines.pyMol.dynamicsdbCommand,
     load: molmil.commandLines.pyMol.loadCommand,
     mplay: molmil.commandLines.pyMol.mplayCommand,
     mstop: molmil.commandLines.pyMol.mstopCommand,
@@ -380,6 +381,41 @@ molmil.commandLines.pyMol.afdbCommand = function(env, command) {
     });
   }
   else return false;
+  return true;
+}
+
+molmil.commandLines.pyMol.dynamicsdbCommand = function(env, command) {
+  var cmd = command.match(/dynamicsdb[\s]+([\w\-\.]+)/);
+  if (cmd == null) return false;
+  var ddb_id = cmd[1], soup = molmil.cli_soup || molmil.fetchCanvas().molmilViewer, unblocked = false;
+  var unblock = function() {if (! unblocked) {unblocked = true; soup.downloadInProgress--;}}; // whatever happens, do not deadlock the command queue
+  
+  // score per residue, keyed label_asym_id + "_" + label_seq_id, exactly like the Dynamics DB
+  // button on the pubchem/uniprot entry pages (newweb-cs rendering_dynamicsdb)
+  var request = new molmil_dep.CallRemote("GET");
+  request.OnDone = function() {
+    var ddb;
+    try {ddb = JSON.parse(this.request.response);}
+    catch (e) {unblock(); return console.error("Could not parse the Dynamics DB data for "+ddb_id+" - is https://bsma.pdbj.org/dynamicsdb/database/"+ddb_id+"/ a known system?");}
+    if (! ddb || ! ddb.label_asym_id || ! ddb.scores) {unblock(); return console.error("The Dynamics DB data for "+ddb_id+" has no scores.");}
+    var mapping = {};
+    for (var i=0; i<ddb.label_asym_id.length; i++) mapping[ddb.label_asym_id[i]+"_"+ddb.seq_id[i]] = ddb.scores[i];
+    for (var c=0; c<soup.chains.length; c++)
+      for (var m=0; m<soup.chains[c].molecules.length; m++) {
+        var mol = soup.chains[c].molecules[m], score = mapping[(mol.chain.labelName||"")+"_"+mol.id] || [0, 0];
+        for (var a=0; a<mol.atoms.length; a++) {
+          mol.atoms[a].Bfactor = score[0];
+          mol.atoms[a].customText = "<br/>R-value:"+score[0]+"<br/>Contact number: "+score[1]; // picked up by UI.js tooltips
+        }
+      }
+    molmil.configBox.bfactor_low = 1.0; molmil.configBox.bfactor_high = 0.0; // flexible (high R-value) = blue
+    unblock(); // unblock queued commands before recoloring, so the two below (and anything the
+    soup.canvas.commandLine.run("color bfactor, symbol C; show sticks, sidechain;"); // user queues after this command) wait for the scores, not for each other
+    molmil.checkRebuild();
+  };
+  request.OnError = function() {unblock(); console.error("Could not retrieve https://bsma.pdbj.org/dynamicsdb/database/"+ddb_id+"/meta.json");};
+  soup.downloadInProgress++;
+  request.Send("https://bsma.pdbj.org/dynamicsdb/database/"+ddb_id+"/meta.json");
   return true;
 }
 

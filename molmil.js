@@ -32,8 +32,8 @@ function stringInterpolate(string, params) {
 // switch PDBj URLs to newweb file service
 molmil.settings_default = {
   src: document.currentScript ? document.currentScript.src.split("/").slice(0, -1).join("/")+"/" : "https://pdbj.org/molmil2/",
-  pdb_url: molmil.pdbj_rest+"/rest/newweb/fetch/file?id=${pdbid}&cat=pdb&type=mmjson-all&gunzip=0",
-  mmcif_url: molmil.pdbj_rest+"/rest/newweb/fetch/file?id=${pdbid}&cat=pdb&type=mmcif&gunzip=0",
+  pdb_url: molmil.pdbj_rest+"rest/newweb/fetch/file?id=${pdbid}&cat=pdb&type=mmjson-all&gunzip=0",
+  mmcif_url: molmil.pdbj_rest+"rest/newweb/fetch/file?id=${pdbid}&cat=pdb&type=mmcif&gunzip=0",
   pdb_chain_url: molmil.pdbj_data+"pdbjplus/data/pdb/mmjson-chain/__ID__-chain.json",
   comp_url: molmil.pdbj_data+"pdbjplus/data/cc/mmjson/__ID__.json",
   data_url: molmil.pdbj_data,
